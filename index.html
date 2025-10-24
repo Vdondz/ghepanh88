@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Demo Ghép Ảnh — NiceFrame</title>
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+<style>
+  :root{--accent:#6c5ce7}
+  body{font-family:Inter,ui-sans-serif,system-ui,Segoe UI,Roboto,"Helvetica Neue",Arial;background:linear-gradient(180deg,#f7fbff,#ffffff);padding:24px}
+  .card{border:none;border-radius:14px;box-shadow:0 8px 30px rgba(20,30,60,0.08)}
+  .dropzone{border:2px dashed #e6e9ef;border-radius:12px;padding:18px;text-align:center;background:#fcfdff;cursor:pointer;transition:0.15s}
+  .dropzone.hover{border-color:var(--accent);box-shadow:0 6px 20px rgba(108,92,231,0.08)}
+  .thumb{width:72px;height:72px;object-fit:cover;border-radius:8px;border:1px solid #eee}
+  .preset{cursor:pointer;border-radius:8px;padding:8px 12px;border:1px solid transparent}
+  .preset.active{background:linear-gradient(90deg,rgba(108,92,231,0.06),rgba(108,92,231,0.02));border-color:rgba(108,92,231,0.18)}
+  canvas{max-width:100%;border-radius:10px;background:#fff;display:block;margin:0 auto}
+  footer{opacity:.7;margin-top:18px;text-align:center;font-size:13px}
+  @media (min-width:992px){ .controls-col{max-width:420px} }
+</style>
+</head>
+<body>
+  <div class="container">
+    <div class="row g-4">
+      <div class="col-12 text-center">
+        <h1 style="font-weight:700">NiceFrame — Ghép Ảnh Nhanh</h1>
+        <p class="text-muted">Upload ảnh, chọn khung & filter, nhập chữ, tải về PNG. Chạy được trên GitHub Pages.</p>
+      </div>
+
+      <div class="col-lg-4 controls-col">
+        <div class="card p-3">
+          <h5>1) Upload / Kéo thả (max 4)</h5>
+          <div id="dropzone" class="dropzone mb-2">Kéo thả ảnh vào đây hoặc <button id="fileBtn" class="btn btn-link p-0">chọn file</button></div>
+          <input id="fileInput" type="file" accept="image/*" multiple style="display:none">
+
+          <div id="thumbs" class="d-flex gap-2 mb-3 flex-wrap"></div>
+
+          <hr>
+          <h6>2) Chọn mẫu khung</h6>
+          <div class="d-flex gap-2 mb-3">
+            <div id="preset-grid" class="preset active">Grid 2×2</div>
+            <div id="preset-polaroid" class="preset">Polaroid</div>
+            <div id="preset-frame" class="preset">Framed Single</div>
+          </div>
+
+          <h6>3) Filter & Background</h6>
+          <select id="filter" class="form-select mb-2">
+            <option value="none">None</option>
+            <option value="grayscale">Grayscale</option>
+            <option value="sepia">Sepia</option>
+            <option value="bright">Bright +10%</option>
+          </select>
+
+          <label class="form-label">Màu nền</label>
+          <input id="bgColor" type="color" value="#ffffff" class="form-control form-control-color mb-3">
+
+          <h6>4) Chữ & xuất</h6>
+          <input id="caption" class="form-control mb-2" placeholder="Nhập chữ (tùy chọn)">
+
+          <div class="d-grid gap-2">
+            <button id="previewBtn" class="btn btn-primary">Xem Preview</button>
+            <button id="downloadBtn" class="btn btn-outline-success" disabled>Tải về PNG</button>
+          </div>
+        </div>
+
+        <footer>
+          <small>Static demo • Lưu local • Không cần server • Dùng được trên GitHub Pages</small>
+        </footer>
+      </div>
+
+      <div class="col-lg-8">
+        <div class="card p-3">
+          <h5>Preview</h5>
+          <div class="text-center">
+            <canvas id="canvas" width="1200" height="900"></canvas>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+/* NiceFrame - pure front-end */
+/* State */
+const state = {
+  imgs: [], // {file, img}
+  preset: 'grid',
+  filter: 'none',
+  bg: '#ffffff',
+  caption: ''
+};
+
+const fileInput = document.getElementById('fileInput');
+const fileBtn = document.getElementById('fileBtn');
+const dropzone = document.getElementById('dropzone');
+const thumbs = document.getElementById('thumbs');
+const presetEls = {
+  grid: document.getElementById('preset-grid'),
+  polaroid: document.getElementById('preset-polaroid'),
+  frame: document.getElementById('preset-frame')
+};
+const filterSel = document.getElementById('filter');
+const bgColor = document.getElementById('bgColor');
+const captionInput = document.getElementById('caption');
+const previewBtn = document.getElementById('previewBtn');
+const downloadBtn = document.getElementById('downloadBtn');
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+
+/* Helpers */
+function setActivePreset(p) {
+  state.preset = p;
+  for (let k in presetEls) presetEls[k].classList.toggle('active', k===p);
+}
+function clearThumbs(){ thumbs.innerHTML = '' }
+function updateThumbs(){
+  clearThumbs();
+  state.imgs.forEach((it, idx)=>{
+    const img = document.createElement('img');
+    img.src = it.img.src;
+    img.className='thumb';
+    img.title = 'Xóa';
+    img.onclick = ()=>{ state.imgs.splice(idx,1); updateThumbs(); renderPreview(); }
+    thumbs.appendChild(img);
+  });
+}
+
+/* Load files */
+fileBtn.onclick = ()=> fileInput.click();
+fileInput.onchange = (e)=> handleFiles(e.target.files);
+dropzone.onclick = ()=> fileInput.click();
+['dragenter','dragover'].forEach(ev=> dropzone.addEventListener(ev,ev=>{
+  ev.preventDefault(); dropzone.classList.add('hover');
+}));
+['dragleave','drop'].forEach(ev=> dropzone.addEventListener(ev,ev=>{
+  ev.preventDefault(); dropzone.classList.remove('hover');
+}));
+dropzone.addEventListener('drop', ev=>{
+  ev.preventDefault();
+  handleFiles(ev.dataTransfer.files);
+});
+
+/* Read images */
+function handleFiles(fileList){
+  const files = Array.from(fileList).slice(0,4 - state.imgs.length);
+  files.forEach(f=>{
+    if(!f.type.startsWith('image/')) return;
+    const reader = new FileReader();
+    reader.onload = (ev)=>{
+      const image = new Image();
+      image.onload = ()=>{
+        state.imgs.push({file: f, img: image});
+        updateThumbs();
+        renderPreview();
+      };
+      image.src = ev.target.result;
+    };
+    reader.readAsDataURL(f);
+  });
+}
+
+/* Filters */
+function applyFilterToImageData(image, filter){
+  // we'll use canvas draw + globalComposite for brightness/sepia/grayscale per-draw
+  return; // not needed here, we use ctx globalComposite/filters per drawing
+}
+
+/* Render preview according to preset */
+function renderPreview(){
+  const W = canvas.width, H = canvas.height;
+  // background
+  ctx.fillStyle = state.bg;
+  ctx.fillRect(0,0,W,H);
+
+  const n = state.imgs.length;
+  const pad = 30;
+  const innerW = W - pad*2;
+  const innerH = H - 200; // leave space for caption
+  ctx.save();
+
+  // helper to draw image with simple filter
+  function drawImgToRect(img, x,y,w,h, filter){
+    // draw image fit-cover
+    // compute cover scale
+    const sw = img.width, sh = img.height;
+    const scale = Math.max(w / sw, h / sh);
+    const iw = sw * scale, ih = sh * scale;
+    const ix = x - (iw - w)/2;
+    const iy = y - (ih - h)/2;
+
+    // apply simple filters using ctx.filter if available
+    let f = 'none';
+    if(filter === 'grayscale') f = 'grayscale(1)';
+    else if(filter === 'sepia') f = 'sepia(0.6)';
+    else if(filter === 'bright') f = 'brightness(1.1)';
+    ctx.filter = f;
+    ctx.drawImage(img, ix, iy, iw, ih);
+    ctx.filter = 'none';
+  }
+
+  if(state.preset === 'grid'){
+    // 2x2 grid
+    const cols = 2, rows = 2;
+    const cellW = (innerW - pad) / cols;
+    const cellH = (innerH - pad) / rows;
+    for(let i=0;i<4;i++){
+      const r = Math.floor(i/2), c = i%2;
+      const x = pad + c*(cellW+pad/2);
+      const y = pad + r*(cellH+pad/2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(x, y, cellW, cellH);
+      if(state.imgs[i]) drawImgToRect(state.imgs[i].img, x, y, cellW, cellH, state.filter);
+      else {
+        // placeholder
+        ctx.fillStyle = 'rgba(0,0,0,0.04)';
+        ctx.fillRect(x+10,y+10,cellW-20,cellH-20);
+      }
+    }
+  } else if(state.preset === 'polaroid'){
+    // center big with white polaroid border
+    const padPol = 40;
+    const wImg = innerW*0.7, hImg = innerH*0.75;
+    const x = (W - wImg)/2, y = pad;
+    // shadow
+    ctx.fillStyle = '#fff';
+    roundRect(ctx, x-12, y-12, wImg+24, hImg+80, 16);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    roundRect(ctx, x, y, wImg, hImg+80, 12);
+    ctx.fill();
+    if(state.imgs[0]) drawImgToRect(state.imgs[0].img, x+10, y+10, wImg-20, hImg-20, state.filter);
+    // caption area
+  } else if(state.preset === 'frame'){
+    // single framed image with decorative border
+    const wImg = innerW*0.85, hImg = innerH*0.85;
+    const x = (W - wImg)/2, y = (H - hImg)/2 - 50;
+    // frame
+    ctx.fillStyle = '#111';
+    roundRect(ctx, x-18, y-18, wImg+36, hImg+36, 20);
+    ctx.fill();
+    ctx.fillStyle = state.bg;
+    roundRect(ctx, x-12, y-12, wImg+24, hImg+24, 16);
+    ctx.fill();
+    if(state.imgs[0]) drawImgToRect(state.imgs[0].img, x, y, wImg, hImg, state.filter);
+  }
+
+  ctx.restore();
+
+  // caption
+  if(state.caption && state.caption.trim()!==''){
+    ctx.fillStyle = '#222';
+    ctx.font = 'bold 36px Inter, Arial';
+    ctx.textAlign = 'center';
+    ctx.fillText(state.caption, W/2, H - 50);
+  }
+}
+
+/* utility: rounded rect */
+function roundRect(ctx, x, y, w, h, r){
+  ctx.beginPath();
+  ctx.moveTo(x+r, y);
+  ctx.arcTo(x+w, y, x+w, y+h, r);
+  ctx.arcTo(x+w, y+h, x, y+h, r);
+  ctx.arcTo(x, y+h, x, y, r);
+  ctx.arcTo(x, y, x+w, y, r);
+  ctx.closePath();
+}
+
+/* Controls */
+Object.keys(presetEls).forEach(k=>{
+  presetEls[k].addEventListener('click', ()=>{ setActivePreset(k); renderPreview(); });
+});
+filterSel.addEventListener('change', e=> { state.filter = e.target.value; renderPreview(); });
+bgColor.addEventListener('change', e=> { state.bg = e.target.value; renderPreview(); });
+captionInput.addEventListener('input', e=> { state.caption = e.target.value; renderPreview(); });
+
+previewBtn.addEventListener('click', ()=>{
+  renderPreview();
+  downloadBtn.disabled = false;
+});
+
+downloadBtn.addEventListener('click', ()=>{
+  const link = document.createElement('a');
+  link.download = 'niceframe.png';
+  link.href = canvas.toDataURL('image/png');
+  link.click();
+});
+
+/* initial draw */
+setActivePreset('grid');
+renderPreview();
+</script>
+</body>
+</html>
